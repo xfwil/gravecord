@@ -233,7 +233,15 @@ pub(super) fn activity_participants_subtitle(
 pub(super) const CHAT_WIDTH: f32 = 450.;
 /// Minimum width the call grid keeps beside a docked voice chat panel (`maxSidebarWidth: o - 550` in module 540462).
 const CALL_MIN_BESIDE_CHAT: f32 = 550.;
-const MORE_WIDTH: f32 = 239.6;
+/// `--custom-menu-flexible-min-width` and the `max-width` of `flexible_M3qk4j`: a menu fits its rows between them.
+const MENU_MIN_WIDTH: f32 = 188.;
+const MENU_MAX_WIDTH: f32 = 320.;
+
+/// How far from the call area's right edge (`container_width` wide, starting at `origin_x` in the window) a menu
+/// hangs so its right edge meets a button whose right edge is at `anchor_right`.
+fn menu_right(container_width: f32, anchor_right: f32, origin_x: f32) -> f32 {
+    (container_width - (anchor_right - origin_x)).max(0.)
+}
 
 /// `(chat_room, panel_width)` for a voice/stage call area `container_width` wide when chat is open.
 ///
@@ -4913,9 +4921,19 @@ impl Root {
     // ---- menus ----
 
     pub(super) fn menu_panel(&self, width: f32, theme_mid: bool) -> gpui::Div {
+        self.menu_shell(theme_mid).w(px(width))
+    }
+
+    /// A menu as wide as its rows (`flexible_M3qk4j`: at least `--custom-menu-flexible-min-width`, 188, at most 320).
+    pub(super) fn menu_panel_flexible(&self, theme_mid: bool) -> gpui::Div {
+        self.menu_shell(theme_mid)
+            .min_w(px(MENU_MIN_WIDTH))
+            .max_w(px(MENU_MAX_WIDTH))
+    }
+
+    fn menu_shell(&self, theme_mid: bool) -> gpui::Div {
         let panel = div()
             .occlude()
-            .w(px(width))
             .p(px(8.))
             .rounded(px(8.))
             .border_1()
@@ -5013,20 +5031,32 @@ impl Root {
                 cx.notify();
             }))
             .children(glyph.map(|glyph| div().mr(px(8.)).child(icon(glyph, 20., subtle))))
+            // `label_M3qk4j`: `flex: 1 1 auto`, cut at its end rather than running under the icon.
             .child(
                 div()
                     .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .text_size(px(14.))
                     .line_height(px(18.))
                     .font_weight(FontWeight(500.))
                     .text_color(strong)
                     .child(label.into()),
             )
+            // `iconContainer_M3qk4j`: 20 square, never shrunk, 8 after the label.
             .when(caret, |this| {
-                this.child(icon("menu_caret_right", 20., "--interactive-icon-default"))
+                this.child(div().flex_none().ml(px(8.)).child(icon(
+                    "menu_caret_right",
+                    20.,
+                    "--interactive-icon-default",
+                )))
             })
             .children(checked.map(|on| {
                 div()
+                    .flex_none()
+                    .ml(px(8.))
                     .size(px(20.))
                     .rounded(px(4.))
                     .border_1()
@@ -5206,7 +5236,8 @@ impl Root {
                 }
                 // Right edges meet, 16px above the button.
                 let (ox, oy) = self.call_origin();
-                let left = f32::from(anchor.right()) - MORE_WIDTH - ox;
+                // The menu is as wide as its rows, so it hangs from its right edge, on the button's.
+                let right = menu_right(width, f32::from(anchor.right()), ox);
                 // Over the button when there is room, under it in a call area at the top of the window.
                 let top = super::audio_menu::popout_top(
                     f32::from(anchor.top()),
@@ -5217,8 +5248,8 @@ impl Root {
                 ) - oy;
                 vec![
                     deferred(
-                        div().absolute().left(px(left)).top(px(top)).child(
-                            self.menu_panel(MORE_WIDTH, true)
+                        div().absolute().right(px(right)).top(px(top)).child(
+                            self.menu_panel_flexible(true)
                                 .id("voice-more-menu")
                                 .popout("voice-more-menu", PopKind::Fade, PopSide::Top)
                                 .on_mouse_down_out(cx.listener(
@@ -6913,6 +6944,15 @@ mod tests {
                 "RTT: 18 ms",
             ]
         );
+    }
+
+    #[test]
+    fn the_more_menu_hangs_from_the_button_right_edge_at_its_own_width() {
+        // A call area 800 wide from x 300; the button's right edge at x 900 is 200 short of the area's end.
+        assert_eq!(super::menu_right(800., 900., 300.), 200.);
+        // Never past the area's right edge.
+        assert_eq!(super::menu_right(800., 1200., 300.), 0.);
+        assert_eq!((super::MENU_MIN_WIDTH, super::MENU_MAX_WIDTH), (188., 320.));
     }
 
     #[test]
