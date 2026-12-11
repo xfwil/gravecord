@@ -5359,10 +5359,9 @@ impl Root {
         if timed && let Some(channel) = channel {
             crate::latency::nav_begin(channel, false);
         }
-        // Another channel closes a thread open beside the last one (`closeChannelSidebar` on navigation, 596339).
         self.better_backreading_save_current();
+        self.close_thread_side_leaving(self.channel, channel);
         if !same_channel {
-            self.thread_side = None;
             motion::arrival::clear();
             motion::reactions::clear();
         }

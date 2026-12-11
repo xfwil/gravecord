@@ -172,6 +172,12 @@ pub(super) struct SideSend {
     pub(super) reply: Option<(Option<Id>, Id, bool)>,
 }
 
+/// Whether going from the channel `from` to `to` closes the panel: any other channel does, a DM or Home's pages
+/// (no channel) as much as another server's.
+pub(super) fn closes_on_navigation(from: Option<Id>, to: Option<Id>) -> bool {
+    from != to
+}
+
 /// Whether a panel `width` wide sits beside the chat (`false`) or floats over it (`floating_FrbQJp`) in a page
 /// `page_width` wide.
 pub(super) fn floating(page_width: f32, width: f32) -> bool {
@@ -427,6 +433,14 @@ impl Root {
     pub(super) fn close_thread_side(&mut self, cx: &mut Context<Self>) {
         self.thread_side = None;
         cx.notify();
+    }
+
+    /// Going from the channel `from` to `to`, in a server or at Home: another channel closes the thread open beside
+    /// the last one (`closeChannelSidebar` on navigation, module 596339).
+    pub(super) fn close_thread_side_leaving(&mut self, from: Option<Id>, to: Option<Id>) {
+        if closes_on_navigation(from, to) {
+            self.thread_side = None;
+        }
     }
 
     pub(super) fn open_thread_full_view(&mut self, id: Id, cx: &mut Context<Self>) {
@@ -1043,7 +1057,8 @@ impl Root {
 #[cfg(test)]
 mod tests {
     use super::{
-        SideDraft, SideKind, action_channel, dragged_width, floating, reply_line_from, reply_view,
+        SideDraft, SideKind, action_channel, closes_on_navigation, dragged_width, floating,
+        reply_line_from, reply_view,
     };
     use dc_state::Id;
 
@@ -1118,6 +1133,17 @@ mod tests {
         // Sending clears the reply for the next message.
         assert!(draft.replying.is_none());
         assert!(draft.take_send("again", guild).unwrap().reply.is_none());
+    }
+
+    #[test]
+    fn going_to_another_channel_or_home_closes_the_panel() {
+        let (parent, other, dm) = (10, 11, 30);
+        // Staying on the channel keeps it open.
+        assert!(!closes_on_navigation(Some(parent), Some(parent)));
+        // Another channel of the server, a DM at Home, and Home's pages without a channel all close it.
+        assert!(closes_on_navigation(Some(parent), Some(other)));
+        assert!(closes_on_navigation(Some(parent), Some(dm)));
+        assert!(closes_on_navigation(Some(parent), None));
     }
 
     #[test]
