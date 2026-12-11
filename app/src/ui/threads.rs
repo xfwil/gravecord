@@ -837,6 +837,10 @@ impl Root {
         }
         self.stores.thread_members_from_response(guild_id, body);
         self.stores.thread_previews.add_response(guild_id, body);
+        // `LOAD_THREADS_SUCCESS`: new threads join the thread message counts; a counted one keeps its count.
+        self.stores
+            .thread_messages
+            .note_loaded(guild_id, &body["threads"]);
         if let Some(guild) = self
             .stores
             .guilds

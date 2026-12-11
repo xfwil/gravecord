@@ -80,6 +80,45 @@ impl Root {
             return None;
         }
         let thread = self.started_thread(message)?;
+        let system = dc_state::message_kinds::is_system(message.kind);
+        Some(self.thread_embed_card(thread, system, compact, cx))
+    }
+
+    /// The thread a THREAD_CREATED line announces (its `message_reference`): the store's, else the copy the message
+    /// carries.
+    pub(super) fn created_thread(&self, message: &Message) -> Option<Thread> {
+        let thread = message.reference_channel_id?;
+        self.current_guild()
+            .and_then(|guild| guild.threads.iter().find(|known| known.id == thread))
+            .cloned()
+            .or_else(|| {
+                message
+                    .extra
+                    .thread
+                    .clone()
+                    .filter(|known| known.id == thread)
+            })
+    }
+
+    /// `getCount` of `ThreadMessageStore` (module 456874), else the channel's own `message_count` for a thread the
+    /// store has not seen (an archived one carried by its message).
+    pub(super) fn thread_count(&self, thread: &Thread) -> u64 {
+        self.stores
+            .thread_messages
+            .count(thread.id)
+            .unwrap_or(thread.message_count)
+    }
+
+    /// Module 679636 `ao`: the thread's box, with its spine in the compact layout (`systemMessageSpine_g2fiji`
+    /// under a system message).
+    pub(super) fn thread_embed_card(
+        &self,
+        thread: Thread,
+        system: bool,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let count = self.thread_count(&thread);
         let latest = self
             .stores
             .thread_messages
@@ -98,7 +137,7 @@ impl Root {
                 .text_color(color("--text-muted"))
                 .child(super::threads::short_ago(now - active))
         };
-        let line = match bottom(thread.archived, thread.message_count, latest.is_some()) {
+        let line = match bottom(thread.archived, count, latest.is_some()) {
             Bottom::Archived => div().child(dc_intl::t("ZTo4HS")).into_any_element(),
             Bottom::Empty => div().child(dc_intl::t("HYtNyE")).into_any_element(),
             Bottom::Unseen => div()
@@ -124,104 +163,99 @@ impl Root {
         let group = SharedString::from(format!("thread-embed-{id}"));
         // `systemMessageContainer_g2fiji` and `systemMessageSpine_g2fiji`: under a system message the box sits at
         // the line and the spine is shorter and nearer.
-        let system = dc_state::message_kinds::is_system(message.kind);
         let (spine_left, spine_width, spine_bottom) = if system {
             (-32., 28., 32.)
         } else {
             (-40., 36., 29.)
         };
-        Some(
-            div()
-                .relative()
-                .flex()
-                // `spine_g2fiji`: compact only, from the avatar column down into the box.
-                .when(compact, |row| {
-                    row.child(
-                        div()
-                            .absolute()
-                            .left(px(spine_left))
-                            .top_0()
-                            .bottom(px(spine_bottom))
-                            .w(px(spine_width))
-                            .border_l_2()
-                            .border_b_2()
-                            .rounded_bl(px(8.))
-                            .border_color(color("--border-subtle")),
-                    )
-                })
-                .child(
+        div()
+            .relative()
+            .flex()
+            // `spine_g2fiji`: compact only, from the avatar column down into the box.
+            .when(compact, |row| {
+                row.child(
                     div()
-                        .id(group.clone())
-                        .group(group.clone())
-                        .when(!system, |container| container.mt(px(8.)))
-                        .max_w(px(480.))
-                        .min_w(px(0.))
-                        .p(px(8.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(color("--border-subtle"))
-                        .bg(color("--background-surface-high"))
-                        .cursor_pointer()
-                        // `openThreadAsSidebar` (module 747926 `JA`): beside the chat with Open threads in split
-                        // view on, unless shift is held; as the channel otherwise.
-                        .on_click(
-                            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                                cx.stop_propagation();
-                                if !event.modifiers().shift && this.threads_split_view() {
-                                    this.open_thread_side(id, cx);
-                                    if let Some(side) = this.thread_side.as_ref() {
-                                        let focus = gpui::Focusable::focus_handle(
-                                            side.composer.read(cx),
-                                            cx,
-                                        );
-                                        window.focus(&focus, cx);
-                                    }
-                                } else if let Some(guild) = guild {
-                                    this.select(guild, Some(id));
-                                }
-                                cx.notify();
-                            }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .text_size(px(14.))
-                                .line_height(px(18.))
-                                .font_weight(FontWeight(600.))
-                                .child(
-                                    div()
-                                        .mr(px(8.))
-                                        .min_w(px(0.))
-                                        .truncate()
-                                        .text_color(color("--text-strong"))
-                                        .child(thread.name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!(
-                                            "thread-embed-cta-{}",
-                                            thread.id
-                                        )))
-                                        .flex_none()
-                                        .text_color(color("--text-link"))
-                                        .group_hover(group, |cta| cta.underline())
-                                        .child(cta(thread.message_count, thread.id)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .mt(px(2.))
-                                .flex()
-                                .items_center()
-                                .min_w(px(0.))
-                                .text_size(px(14.))
-                                .line_height(px(18.))
-                                .text_color(color("--text-default"))
-                                .child(line),
-                        ),
+                        .absolute()
+                        .left(px(spine_left))
+                        .top_0()
+                        .bottom(px(spine_bottom))
+                        .w(px(spine_width))
+                        .border_l_2()
+                        .border_b_2()
+                        .rounded_bl(px(8.))
+                        .border_color(color("--border-subtle")),
                 )
-                .into_any_element(),
-        )
+            })
+            .child(
+                div()
+                    .id(group.clone())
+                    .group(group.clone())
+                    .when(!system, |container| container.mt(px(8.)))
+                    .max_w(px(480.))
+                    .min_w(px(0.))
+                    .p(px(8.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(color("--border-subtle"))
+                    .bg(color("--background-surface-high"))
+                    .cursor_pointer()
+                    // `openThreadAsSidebar` (module 747926 `JA`): beside the chat with Open threads in split
+                    // view on, unless shift is held; as the channel otherwise.
+                    .on_click(
+                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            if !event.modifiers().shift && this.threads_split_view() {
+                                this.open_thread_side(id, cx);
+                                if let Some(side) = this.thread_side.as_ref() {
+                                    let focus =
+                                        gpui::Focusable::focus_handle(side.composer.read(cx), cx);
+                                    window.focus(&focus, cx);
+                                }
+                            } else if let Some(guild) = guild {
+                                this.select(guild, Some(id));
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .text_size(px(14.))
+                            .line_height(px(18.))
+                            .font_weight(FontWeight(600.))
+                            .child(
+                                div()
+                                    .mr(px(8.))
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_color(color("--text-strong"))
+                                    .child(thread.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "thread-embed-cta-{}",
+                                        thread.id
+                                    )))
+                                    .flex_none()
+                                    .text_color(color("--text-link"))
+                                    .group_hover(group, |cta| cta.underline())
+                                    .child(cta(count, thread.id)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt(px(2.))
+                            .flex()
+                            .items_center()
+                            .min_w(px(0.))
+                            .text_size(px(14.))
+                            .line_height(px(18.))
+                            .text_color(color("--text-default"))
+                            .child(line),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// Module 679636 `r0` (`threadMessageAccessory_2i8Bfm`, 18px): the 16px avatar 8px from the name (64% opacity,
